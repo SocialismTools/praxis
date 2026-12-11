@@ -42,10 +42,23 @@ impl HasJwtSecret for AuthState {
     }
 }
 
+/// With the Fluxer bridge on, people join through Fluxer only, so that the
+/// community decides who votes
+fn refuse_when_fluxer_signs_in() -> AppResult<()> {
+    if std::env::var_os("FLUXER_URL").is_some() {
+        return Err(ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "Sign in with Fluxer instead.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn signup(
     State(auth_state): State<AuthState>,
     Json(payload): Json<SignupRequest>,
 ) -> AppResult<(axum::http::StatusCode, Json<SessionResponse>)> {
+    refuse_when_fluxer_signs_in()?;
     let user = signup_user(&auth_state.database, payload).await?;
     let access_token = issue_access_token(&auth_state, user.id)?;
 
@@ -103,6 +116,7 @@ pub(super) async fn upgrade_anon_session(
     AuthenticatedUser(user_id): AuthenticatedUser,
     Json(payload): Json<SignupRequest>,
 ) -> AppResult<axum::http::StatusCode> {
+    refuse_when_fluxer_signs_in()?;
     upgrade_anon_session_user(&auth_state.database, user_id, payload).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
