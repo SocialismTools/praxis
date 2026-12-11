@@ -7,6 +7,7 @@
 mod announce;
 mod auth;
 mod client;
+mod forum;
 mod roles;
 mod sync;
 
