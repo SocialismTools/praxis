@@ -6,6 +6,7 @@ mod channels;
 mod common;
 mod events;
 mod feeds;
+mod fluxer;
 mod forum;
 mod health;
 mod instance;
@@ -101,6 +102,10 @@ fn build_router_with_pub_sub(
     cache_service: cache::CacheService,
 ) -> Router {
     let jwt_secret = jwt_secret.into();
+    let fluxer_config = fluxer::FluxerConfig::from_env();
+    if let Some(config) = &fluxer_config {
+        fluxer::spawn(database.clone(), config.clone());
+    }
     polls::service::spawn_proposal_synchronizer(
         database.clone(),
         pub_sub_service.clone(),
@@ -122,6 +127,11 @@ fn build_router_with_pub_sub(
     let api = Router::new()
         .route("/health", get(health::health))
         .merge(auth::router(database.clone(), jwt_secret.clone()))
+        .merge(fluxer::router(
+            database.clone(),
+            jwt_secret.clone(),
+            fluxer_config,
+        ))
         .merge(invites::router(database.clone(), jwt_secret.clone()))
         .merge(users::router(
             database.clone(),

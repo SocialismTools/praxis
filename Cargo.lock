@@ -112,6 +112,7 @@ dependencies = [
  "mime_guess",
  "password-auth",
  "redis",
+ "reqwest",
  "ring",
  "sea-orm",
  "sea-orm-migration",

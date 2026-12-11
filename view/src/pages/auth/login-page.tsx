@@ -1,5 +1,6 @@
 import { LoginForm } from '@/components/auth/login-form';
 import { TopNav } from '@/components/nav/top-nav';
+import { Button } from '@/components/ui/button';
 import {
   Card,
   CardContent,
@@ -41,6 +42,11 @@ export const LoginPage = () => {
             </CardDescription>
           </CardHeader>
           <CardContent>
+            <Button asChild variant="outline" className="mb-4 w-full">
+              <a href="/api/auth/fluxer">
+                {t('auth.actions.signInWithFluxer')}
+              </a>
+            </Button>
             <LoginForm />
 
             <div className="text-muted-foreground text-center text-sm">
