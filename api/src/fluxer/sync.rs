@@ -15,8 +15,9 @@ use std::{
 };
 
 use super::{
-    announce, client::FluxerError, get_state, internal_error, linked_fluxer_id,
-    linked_praxis_id, save_link, set_state, statement, FluxerConfig,
+    announce, client::FluxerError, forum, get_state, internal_error,
+    linked_fluxer_id, linked_praxis_id, save_link, set_state, statement,
+    FluxerConfig,
 };
 use crate::{channels, common::AppResult, polls, servers};
 
@@ -55,6 +56,7 @@ pub(super) async fn run(
             announce::announce_events(&database, &config).await,
         );
         log("digest", announce::update_digest(&database, &config).await);
+        log("forum moves", forum::follow_moves(&database, &config).await);
         tick += 1;
     }
 }
@@ -239,11 +241,7 @@ async fn sync_cards(
             get("action_state").as_deref(),
             get("action_error").as_deref(),
         );
-        let hash = {
-            let mut hasher = DefaultHasher::new();
-            embed.to_string().hash(&mut hasher);
-            hasher.finish().to_string()
-        };
+        let hash = hash_of(&embed);
 
         match (get("message_id"), get("card_channel_id")) {
             (Some(message_id), Some(card_channel)) => {
@@ -400,6 +398,52 @@ pub(super) fn title(poll: &Value) -> String {
         .map(|line| line.trim().trim_start_matches('#').trim().to_owned())
         .filter(|line| !line.is_empty())
         .unwrap_or_else(|| "Proposal".to_owned())
+}
+
+pub(super) fn hash_of(value: &Value) -> String {
+    let mut hasher = DefaultHasher::new();
+    value.to_string().hash(&mut hasher);
+    hasher.finish().to_string()
+}
+
+/// A proposal's card as it stands, with its hash and title
+pub(super) async fn card_for(
+    database: &DatabaseConnection,
+    config: &FluxerConfig,
+    poll_id: Uuid,
+) -> AppResult<(Value, String, String)> {
+    let row = database
+        .query_one(statement(
+            "SELECT p.channel_id, c.server_id, s.slug, fp.action_state, fp.action_error \
+             FROM polls p JOIN channels c ON c.id = p.channel_id \
+             JOIN servers s ON s.id = c.server_id \
+             LEFT JOIN fluxer_proposals fp ON fp.poll_id = p.id WHERE p.id = $1",
+            vec![poll_id.into()],
+        ))
+        .await
+        .map_err(internal_error)?
+        .ok_or_else(|| internal_error("the proposal is gone"))?;
+    let channel_id: Uuid =
+        row.try_get("", "channel_id").map_err(internal_error)?;
+    let server_id: Uuid =
+        row.try_get("", "server_id").map_err(internal_error)?;
+    let slug: String = row.try_get("", "slug").map_err(internal_error)?;
+    let get =
+        |column: &str| row.try_get::<Option<String>>("", column).ok().flatten();
+    let poll = polls::service::get_poll_response(
+        database, server_id, channel_id, poll_id, None,
+    )
+    .await?;
+    let poll = serde_json::to_value(poll).map_err(internal_error)?;
+    let link = format!("{}/s/{slug}/c/{channel_id}", config.public_url);
+    let embed = card(
+        &poll,
+        &link,
+        get("action_state").as_deref(),
+        get("action_error").as_deref(),
+    );
+    let hash = hash_of(&embed);
+    Ok((embed, hash, title(&poll)))
 }
 
 fn card(

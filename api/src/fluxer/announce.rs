@@ -4,14 +4,10 @@
 use reqwest::Method;
 use sea_orm::{prelude::Uuid, ConnectionTrait, DatabaseConnection};
 use serde_json::{json, Value};
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-};
 
 use super::{
     get_state, internal_error, save_link, set_state, statement,
-    sync::{fluxer_channel, fluxer_error, short_time, title},
+    sync::{fluxer_channel, fluxer_error, hash_of, short_time, title},
     FluxerConfig,
 };
 use crate::{common::AppResult, polls};
@@ -146,11 +142,7 @@ pub(super) async fn update_digest(
         },
     });
 
-    let hash = {
-        let mut hasher = DefaultHasher::new();
-        embed.to_string().hash(&mut hasher);
-        hasher.finish().to_string()
-    };
+    let hash = hash_of(&embed);
     if get_state(database, "digest_hash").await?.as_deref() == Some(&hash) {
         return Ok(());
     }
