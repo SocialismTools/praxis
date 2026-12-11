@@ -328,7 +328,7 @@ async fn start_thread(
     poll: &Value,
 ) -> AppResult<()> {
     let name: String = title(poll).chars().take(90).collect();
-    let thread = config
+    let thread = match config
         .client
         .bot(
             Method::POST,
@@ -337,7 +337,15 @@ async fn start_thread(
             None,
         )
         .await
-        .map_err(fluxer_error)?;
+    {
+        // A voice channel's chat has no threads: posts go to the chat itself
+        Err(FluxerError::Refused(message))
+            if message.contains("INVALID_CHANNEL_TYPE") =>
+        {
+            json!({ "id": channel })
+        }
+        other => other.map_err(fluxer_error)?,
+    };
     if let Some(thread_id) = thread["id"].as_str() {
         database
             .execute(statement(
@@ -350,8 +358,9 @@ async fn start_thread(
     Ok(())
 }
 
-/// The Fluxer channel for a Praxis channel: the text channel with the same
-/// name, or else the community's first text channel
+/// The Fluxer channel for a Praxis channel: the text or voice channel with
+/// the same name (a voice channel's chat, for decisions during a call), or
+/// else the community's first text channel
 pub(super) async fn fluxer_channel(
     database: &DatabaseConnection,
     config: &FluxerConfig,
@@ -371,19 +380,24 @@ pub(super) async fn fluxer_channel(
         )
         .await
         .map_err(fluxer_error)?;
-    let mut text: Vec<&Value> = channels
+    let mut all: Vec<&Value> = channels
         .as_array()
-        .map(|all| all.iter().filter(|channel| channel["type"] == 0).collect())
+        .map(|all| all.iter().collect())
         .unwrap_or_default();
-    text.sort_by_key(|channel| channel["position"].as_i64().unwrap_or(0));
-    let chosen = text
-        .iter()
-        .find(|channel| {
-            channel["name"]
-                .as_str()
-                .is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))
+    all.sort_by_key(|channel| channel["position"].as_i64().unwrap_or(0));
+    // A text channel wins over a voice channel of the same name, since a new
+    // community has both a "general" and a "General"
+    let named = |kind: i64| {
+        all.iter().find(|channel| {
+            channel["type"] == kind
+                && channel["name"].as_str().is_some_and(|candidate| {
+                    candidate.eq_ignore_ascii_case(name)
+                })
         })
-        .or(text.first())
+    };
+    let chosen = named(0)
+        .or_else(|| named(2))
+        .or_else(|| all.iter().find(|channel| channel["type"] == 0))
         .and_then(|channel| channel["id"].as_str())
         .ok_or_else(|| internal_error("the community has no text channel"))?
         .to_owned();
