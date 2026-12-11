@@ -15,7 +15,7 @@ use std::{
 };
 
 use super::{
-    client::FluxerError, get_state, internal_error, linked_fluxer_id,
+    announce, client::FluxerError, get_state, internal_error, linked_fluxer_id,
     linked_praxis_id, save_link, set_state, statement, FluxerConfig,
 };
 use crate::{channels, common::AppResult, polls, servers};
@@ -50,6 +50,11 @@ pub(super) async fn run(
             "notifications",
             send_notifications(&database, &config).await,
         );
+        log(
+            "events",
+            announce::announce_events(&database, &config).await,
+        );
+        log("digest", announce::update_digest(&database, &config).await);
         tick += 1;
     }
 }
@@ -69,7 +74,7 @@ async fn first_run(database: &DatabaseConnection) -> AppResult<()> {
     Ok(())
 }
 
-fn fluxer_error(error: FluxerError) -> crate::common::ApiError {
+pub(super) fn fluxer_error(error: FluxerError) -> crate::common::ApiError {
     internal_error(error)
 }
 
@@ -349,7 +354,7 @@ async fn start_thread(
 
 /// The Fluxer channel for a Praxis channel: the text channel with the same
 /// name, or else the community's first text channel
-async fn fluxer_channel(
+pub(super) async fn fluxer_channel(
     database: &DatabaseConnection,
     config: &FluxerConfig,
     channel_id: Uuid,
@@ -388,7 +393,7 @@ async fn fluxer_channel(
     Ok(chosen)
 }
 
-fn title(poll: &Value) -> String {
+pub(super) fn title(poll: &Value) -> String {
     poll["body"]
         .as_str()
         .and_then(|body| body.lines().find(|line| !line.trim().is_empty()))
@@ -499,14 +504,14 @@ fn change_line(
     Some(format!("{}{outcome}", label.trim()))
 }
 
-fn short_time(rfc3339: &str) -> String {
+pub(super) fn short_time(rfc3339: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(rfc3339)
         .map(|time| time.format("%-d %b, %H:%M UTC").to_string())
         .unwrap_or_else(|_| rfc3339.to_owned())
 }
 
-/// Sends Praxis notifications about decisions, roles and events as direct
-/// messages. New proposals aren't sent, since their cards announce them
+/// Sends Praxis notifications about decisions and roles as direct messages.
+/// New proposals and events aren't sent, since the channel announces them
 async fn send_notifications(
     database: &DatabaseConnection,
     config: &FluxerConfig,
@@ -517,14 +522,14 @@ async fn send_notifications(
     let rows = database
         .query_all(statement(
             "SELECT n.kind::text AS kind, n.created_at, n.server_id, n.channel_id, \
-                    n.poll_id, n.event_id, r.name AS role_name, s.slug, l.fluxer_id \
+                    n.poll_id, r.name AS role_name, s.slug, l.fluxer_id \
              FROM notifications n \
              JOIN fluxer_links l ON l.kind = 'user' AND l.praxis_id = n.recipient_user_id \
              JOIN servers s ON s.id = n.server_id \
              LEFT JOIN server_roles r ON r.id = n.server_role_id \
              WHERE n.created_at > $1::timestamptz \
                AND n.kind IN ('proposal_ratified', 'proposal_closed', \
-                              'server_role_granted', 'event_created') \
+                              'server_role_granted') \
              ORDER BY n.created_at LIMIT 100",
             vec![after.into()],
         ))
@@ -543,8 +548,6 @@ async fn send_notifications(
             row.try_get("", "channel_id").map_err(internal_error)?;
         let poll_id: Option<Uuid> =
             row.try_get("", "poll_id").map_err(internal_error)?;
-        let event_id: Option<Uuid> =
-            row.try_get("", "event_id").map_err(internal_error)?;
         let slug = get("slug").unwrap_or_default();
         let server_link = format!("{}/s/{slug}", config.public_url);
 
@@ -573,12 +576,6 @@ async fn send_notifications(
                 "You now have the role **{}**.",
                 get("role_name").unwrap_or_default()
             ),
-            (Some("event_created"), _) => match event_id {
-                Some(event_id) => {
-                    format!("New event: {server_link}/events/{event_id}")
-                }
-                None => format!("New event: {server_link}/events"),
-            },
             _ => String::new(),
         };
 

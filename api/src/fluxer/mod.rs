@@ -4,6 +4,7 @@
 //! role changes in Fluxer and sends notifications as direct messages.
 //! Everything here is off unless FLUXER_URL is set.
 
+mod announce;
 mod auth;
 mod client;
 mod roles;
